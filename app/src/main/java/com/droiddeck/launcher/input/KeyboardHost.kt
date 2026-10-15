@@ -39,6 +39,19 @@ class KeyboardHost(
 
     override fun onCheckIsTextEditor(): Boolean = shown
 
+    private val guestFocusChanged = { if (shown) imm.restartInput(this) }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        GuestTextInput.addListener(guestFocusChanged)
+        GuestTextInput.connect(context)
+    }
+
+    override fun onDetachedFromWindow() {
+        GuestTextInput.removeListener(guestFocusChanged)
+        super.onDetachedFromWindow()
+    }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!shown) return null
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT
@@ -76,6 +89,8 @@ class KeyboardHost(
 
     fun show() {
         shown = true
+        GuestTextInput.connect(context)
+        GuestTextInput.keyboardShown(true)
         isFocusable = true
         isFocusableInTouchMode = true
         requestFocus()
@@ -85,6 +100,7 @@ class KeyboardHost(
 
     fun hide() {
         shown = false
+        GuestTextInput.keyboardShown(false)
         imm.hideSoftInputFromWindow(windowToken, 0)
         isFocusable = false
         isFocusableInTouchMode = false
@@ -108,6 +124,14 @@ class KeyboardHost(
         sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
+    // A text field under the guest's input method gets editing keys as key events, which that input
+    // method sees; the text channel would go around it.
+    private fun press(keyCode: Int) {
+        val t = System.currentTimeMillis()
+        sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0))
+        sendKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0))
+    }
+
     private inner class KeyConnection : BaseInputConnection(this, false) {
         // A press keeps the route chosen on its first down across repeats and the matching up.
         private val controlRoutes = HashMap<Int, Boolean>()
@@ -116,14 +140,24 @@ class KeyboardHost(
         private var composingCursor = 0
 
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            val guest = GuestTextInput.focused
+            if (guest && composingText.isNotEmpty() && text.isNullOrEmpty()) GuestTextInput.preedit("", 0)
             composingText = ""
             composingCursor = 0
+            if (guest && !text.isNullOrEmpty() && GuestTextInput.commit(text)) return true
             type(text)
             return true
         }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
             composingText = text?.toString().orEmpty()
+            if (GuestTextInput.focused) {
+                // The guest's input method shows the composition in the field itself.
+                composingCursor = composingText.length
+                val cursor = if (newCursorPosition > 0) composingText.codePointCount(0, composingText.length) else 0
+                GuestTextInput.preedit(composingText, cursor)
+                return true
+            }
             val rawCursor = if (newCursorPosition > 0) {
                 composingText.length.toLong() + newCursorPosition - 1L
             } else {
@@ -137,11 +171,27 @@ class KeyboardHost(
             val text = composingText
             composingText = ""
             composingCursor = 0
+            if (GuestTextInput.focused) {
+                if (text.isNotEmpty()) GuestTextInput.commit(text)
+                return true
+            }
             type(text)
             return true
         }
 
+        private fun guestDelete(beforeLength: Int, afterLength: Int): Boolean {
+            if (composingText.isNotEmpty()) {
+                composingText = ""
+                composingCursor = 0
+                GuestTextInput.preedit("", 0)
+            }
+            repeat(beforeLength.coerceAtLeast(0)) { press(KeyEvent.KEYCODE_DEL) }
+            repeat(afterLength.coerceAtLeast(0)) { press(KeyEvent.KEYCODE_FORWARD_DEL) }
+            return true
+        }
+
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            if (GuestTextInput.focused) return guestDelete(beforeLength, afterLength)
             val before = beforeLength.coerceAtLeast(0)
             val after = afterLength.coerceAtLeast(0)
             if (before == 0 && after == 0) return true
@@ -159,6 +209,7 @@ class KeyboardHost(
         }
 
         override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+            if (GuestTextInput.focused) return guestDelete(beforeLength, afterLength)
             val before = beforeLength.coerceAtLeast(0)
             val after = afterLength.coerceAtLeast(0)
             if (before == 0 && after == 0) return true
@@ -218,11 +269,11 @@ class KeyboardHost(
             if (control == null) return this@KeyboardHost.sendKeyEvent(event)
             if (event.action == KeyEvent.ACTION_DOWN) {
                 val soft = if (event.repeatCount == 0) {
-                    val route = !event.isModified()
+                    val route = softRoute(event)
                     controlRoutes[event.keyCode] = route
                     route
                 } else {
-                    controlRoutes[event.keyCode] ?: !event.isModified()
+                    controlRoutes[event.keyCode] ?: softRoute(event)
                 }
                 if (!soft) return this@KeyboardHost.sendKeyEvent(event)
                 if (control == ENTER) finishComposingText()
@@ -230,7 +281,7 @@ class KeyboardHost(
                 return true
             }
             if (event.action == KeyEvent.ACTION_UP) {
-                val soft = controlRoutes.remove(event.keyCode) ?: !event.isModified()
+                val soft = controlRoutes.remove(event.keyCode) ?: softRoute(event)
                 if (soft) return true
                 return this@KeyboardHost.sendKeyEvent(event)
             }
@@ -239,7 +290,7 @@ class KeyboardHost(
 
         override fun performEditorAction(actionCode: Int): Boolean {
             finishComposingText()
-            sendText(ENTER.toString())
+            if (GuestTextInput.focused) press(KeyEvent.KEYCODE_ENTER) else sendText(ENTER.toString())
             return true
         }
 
@@ -258,6 +309,8 @@ class KeyboardHost(
 
     private fun KeyEvent.isModified(): Boolean =
         isCtrlPressed || isShiftPressed || isAltPressed || isMetaPressed
+
+    private fun softRoute(event: KeyEvent): Boolean = !event.isModified() && !GuestTextInput.focused
 
     private companion object {
         // Control characters represent editing keys on the guest text channel.
