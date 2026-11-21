@@ -51,6 +51,9 @@ object SessionPrefs {
 
     private fun prefs(context: Context) = context.getSharedPreferences("session", Context.MODE_PRIVATE)
 
+    /** The 0.5.0 line's "automatic, portrait too when unfolded", not an ActivityInfo value; see [orientation]. */
+    private const val ORIENTATION_UNFOLDED_ANY_LEGACY = 1000
+
     val orientationOptions = listOf(
         ActivityInfo.SCREEN_ORIENTATION_USER to R.string.setup_launcher_orientation_auto,
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT to R.string.setup_orientation_portrait,
@@ -59,10 +62,14 @@ object SessionPrefs {
         ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE to R.string.setup_orientation_reverse,
     )
 
-    fun orientation(context: Context): Int =
-        prefs(context).getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+    fun orientation(context: Context): Int {
+        // The 0.5.0 line's own choice, "automatic, portrait too when unfolded": that is what no choice
+        // does now (windowOrientation), so the saved value goes, or it would read as landscape only.
+        if (prefs(context).getInt("orientation", 0) == ORIENTATION_UNFOLDED_ANY_LEGACY) prefs(context).edit().remove("orientation").apply()
+        return prefs(context).getInt("orientation", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
             .takeIf { value -> orientationOptions.any { it.first == value } }
             ?: ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
 
     fun orientation(context: Context, mode: String?): Int {
         val key = when (mode) {
@@ -102,8 +109,9 @@ object SessionPrefs {
         }
         val preferences = prefs(context)
         if (modeKey != null && preferences.contains(modeKey)) return orientation(context, mode)
+        val chosen = orientation(context)
         return if (followScreen && smallestWidthDp >= SessionDisplay.UNFOLDED_MIN_DP && !preferences.contains("orientation"))
-            ActivityInfo.SCREEN_ORIENTATION_USER else orientation(context)
+            ActivityInfo.SCREEN_ORIENTATION_USER else chosen
     }
 
     fun portrait(context: Context, mode: String? = null): Boolean = when (orientation(context, mode)) {
