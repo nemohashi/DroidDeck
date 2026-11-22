@@ -1985,7 +1985,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 }
                 showRuntimeActions?.let { release ->
                     com.droiddeck.launcher.ui.RuntimeActionsDialog(
-                        onRepair = { showRuntimeActions = null; if (!runtimeChangesBlocked()) install(release) },
+                        held = runtimeHeld,
+                        onRepair = { showRuntimeActions = null; if (!runtimeChangesBlocked()) install(release, replaceHeld = runtimeHeld) },
                         onRemove = { showRuntimeActions = null; showRemove = true },
                         onDismiss = { showRuntimeActions = null },
                     )
@@ -3802,9 +3803,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         followRuntimeOperation { removal.run(it) }
     }
 
-    private fun install(release: LinuxRuntimeInstaller.Release) {
-        com.droiddeck.launcher.runtime.RuntimeInstallService.start(this, release)
-        followRuntimeOperation(onboarding = true) { listener -> LinuxRuntimeInstaller.install(this, release, listener) }
+    private fun install(release: LinuxRuntimeInstaller.Release, replaceHeld: Boolean = false) {
+        com.droiddeck.launcher.runtime.RuntimeInstallService.start(this, release, replaceHeld)
+        followRuntimeOperation(onboarding = true) { listener -> LinuxRuntimeInstaller.install(this, release, listener, replaceHeld) }
     }
 
     private fun followRuntimeOperation(onboarding: Boolean = false, run: (LinuxRuntimeInstaller.ProgressListener) -> Boolean?) {
