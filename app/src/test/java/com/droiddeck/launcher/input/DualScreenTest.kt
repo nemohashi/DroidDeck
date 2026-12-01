@@ -23,6 +23,28 @@ class DualScreenTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val displays = context.getSystemService(DisplayManager::class.java)
 
+    @Test fun anOwnScreenTakesTheDisplayUntilItLetsGo() {
+        var told = 0
+        val listener: () -> Unit = { told++ }
+        DualScreen.watchTaken(listener)
+        try {
+            assertFalse(DualScreen.taken(4))
+            DualScreen.setOwnTaken(4, true)
+            DualScreen.setOwnTaken(4, true)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue(DualScreen.taken(4))
+            assertFalse(DualScreen.taken(5))
+            assertEquals(1, told)
+            DualScreen.setOwnTaken(4, false)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertFalse(DualScreen.taken(4))
+            assertEquals(2, told)
+        } finally {
+            DualScreen.setOwnTaken(4, false)
+            DualScreen.unwatchTaken(listener)
+        }
+    }
+
     @Test fun dockedMenuOnlyTakesTheControllerWhenOptedIn() {
         assertFalse(DualScreen.menuOwnsController(open = false, docked = false, optIn = true))
         assertTrue(DualScreen.menuOwnsController(open = true, docked = false, optIn = false))

@@ -558,5 +558,25 @@
         <service android:name=".runtime.GuestWorker125" android:exported="false" android:process=":g125" />
         <service android:name=".runtime.GuestWorker126" android:exported="false" android:process=":g126" />
         <service android:name=".runtime.GuestWorker127" android:exported="false" android:process=":g127" />
+        <!-- The fork's iPad pad (local/linux/vnc): last, so the app's own launcher entry stays the
+             first one getLaunchIntentForPackage finds. -->
+        <activity
+            android:name=".ui.IpadPadActivity"
+            android:exported="true"
+            android:label="@string/ipad_pad"
+            android:icon="@drawable/ic_ipad_pad"
+            android:roundIcon="@drawable/ic_ipad_pad"
+            android:taskAffinity="${applicationId}.ipadpad"
+            android:autoRemoveFromRecents="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
+            android:theme="@style/AppTheme">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

@@ -5030,6 +5030,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         mode, ::pickSecondScreenMode, onMenu = ::pickMenuMode,
     )
 
+    /** The iPad pad on [displayId] (the bottom screen); its own task, so the top screen is free for any app. */
+    private fun openIpadPad(displayId: Int) {
+        if (!com.droiddeck.launcher.input.IpadRelay.available(this)) {
+            android.widget.Toast.makeText(this, R.string.ipad_pad_not_running, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        val options = android.app.ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+        runCatching {
+            startActivity(Intent(this, com.droiddeck.launcher.ui.IpadPadActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options.toBundle())
+        }.onFailure { Log.w(TAG, "iPad pad on display $displayId: ${it.javaClass.simpleName}") }
+    }
+
     private fun sendDesktopSend() {
         if (!CompositorHost.isStarted) return
         sendGuestKey(29, true); sendGuestKey(28, true) // KEY_LEFTCTRL, KEY_ENTER
@@ -5044,6 +5057,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         pad = padBridge,
         onKeyboardClosed = ::bottomKeyboardClosed,
         onSend = if (SessionState.mode == SessionService.MODE_DESKTOP) ::sendDesktopSend else null,
+        onIpad = if (SessionState.mode == SessionService.MODE_DESKTOP) ({ openIpadPad(target.displayId) }) else null,
         onMenu = { drawerOpen = true },
         picker = ::bottomScreenPicker,
         panel = ::bottomPanel,

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.TabletMac
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -44,6 +45,8 @@ class SecondScreenPresentation(
     private val pad: PadBridge? = null,
     private val onKeyboardClosed: () -> Unit = {},
     private val onSend: (() -> Unit)? = null,
+    /** Opens the iPad pad on this screen ([IpadPadActivity]); desktop sessions with the iPad desktop up. */
+    private val onIpad: (() -> Unit)? = null,
     private val onMenu: (() -> Unit)? = null,
     private val menu: (@androidx.compose.runtime.Composable () -> Unit)? = null,
     private val dashboard: (@androidx.compose.runtime.Composable () -> Unit)? = null,
@@ -451,7 +454,9 @@ class SecondScreenPresentation(
                 context.getString(if (keyboardShown.value) R.string.second_hide_keyboard else R.string.second_show_keyboard),
                 icon = R.drawable.ic_bottom_keyboard, active = keyboardShown.value, tag = "bottom-keyboard") { showKeyboard() }) +
                 listOfNotNull(onSend?.let { BarExtra(context.getString(R.string.desktop_send),
-                    vector = androidx.compose.material.icons.Icons.AutoMirrored.Outlined.Send, tag = "bottom-send", onClick = it) }) + extras)
+                    vector = androidx.compose.material.icons.Icons.AutoMirrored.Outlined.Send, tag = "bottom-send", onClick = it) }) +
+                listOfNotNull(onIpad?.let { BarExtra(context.getString(R.string.ipad_pad_open),
+                    vector = androidx.compose.material.icons.Icons.Outlined.TabletMac, tag = "bottom-ipad", onClick = it) }) + extras)
             SecondScreenMode.DECK_CONTROLS -> model(extras, deckPanelTabs(context, deckPanel.value, ::selectDeckPanel))
             SecondScreenMode.STEAM_QAM -> {
                 val fit = QamFit.current(context)

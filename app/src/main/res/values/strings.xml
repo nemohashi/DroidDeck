@@ -1774,6 +1774,9 @@
     <string name="proton_cancel_queued">Cancel queued</string>
     <string name="pckb_android">Android keyboard</string>
     <string name="desktop_send">Send (Ctrl+Enter)</string>
+    <string name="ipad_pad">iPad pad</string>
+    <string name="ipad_pad_open">iPad pad: drive the iPad desktop from this screen</string>
+    <string name="ipad_pad_not_running">The iPad desktop is not running. Start the desktop session (with its VNC desktop) first.</string>
     <string name="pckb_hide">Hide  ✕</string>
     <string name="pckb_size">Size on screen</string>
     <string name="pckb_size_hint">Share of the screen the keyboard takes, header included.</string>

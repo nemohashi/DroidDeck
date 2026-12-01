@@ -34,7 +34,20 @@ object DualScreen {
 
     fun yieldsBottom(model: String): Boolean = model.trim().lowercase().let { m -> knownModels.any(m::startsWith) }
 
-    fun taken(displayId: Int): Boolean = displayId in takenDisplays
+    fun taken(displayId: Int): Boolean = displayId in takenDisplays || displayId in ownTaken
+
+    /**
+     * Displays this app's own screens hold (the iPad pad), which the bottom-screen watch leaves out
+     * as ours: the session's panel steps aside there as for another app, and comes back when freed.
+     */
+    @Volatile private var ownTaken: Set<Int> = emptySet()
+
+    fun setOwnTaken(displayId: Int, held: Boolean) {
+        val next = if (held) ownTaken + displayId else ownTaken - displayId
+        if (next == ownTaken) return
+        ownTaken = next
+        main.post { takenListeners.forEach { it() } }
+    }
 
     fun setTaken(ids: Set<Int>) {
         if (ids == takenDisplays) return

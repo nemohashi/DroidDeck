@@ -1509,6 +1509,9 @@
     <string name="proton_cancel_queued">キューをキャンセル</string>
     <string name="pckb_android">Androidキーボード</string>
     <string name="desktop_send">送信（Ctrl+Enter）</string>
+    <string name="ipad_pad">iPad パッド</string>
+    <string name="ipad_pad_open">iPad パッド: この画面で iPad のデスクトップを操作</string>
+    <string name="ipad_pad_not_running">iPad のデスクトップが動いていません。先にデスクトップのセッション(VNC のデスクトップ付き)を起動してください。</string>
     <string name="pckb_hide">隠す ✕</string>
     <string name="pckb_size">画面上のサイズ</string>
     <string name="pckb_size_hint">ヘッダーを含め、キーボードが画面に占める割合。</string>
