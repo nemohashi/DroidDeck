@@ -169,6 +169,9 @@ class SecondScreenPresentation(
 
     val showsKeyboard: Boolean get() = isShowing && !menuShown && currentMode.controls
 
+    /** The bar shown carries the keyboard and Send buttons, the desktop's own pair (DesktopButtons) included. */
+    val barSends: Boolean get() = showsKeyboard && currentMode == SecondScreenMode.KEYBOARD_TRACKPAD && onSend != null
+
     val showsControls: Boolean get() = isShowing && currentMode != SecondScreenMode.NONE
 
     fun showMenu(on: Boolean) {

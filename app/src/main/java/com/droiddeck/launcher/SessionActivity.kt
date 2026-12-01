@@ -723,6 +723,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var oscTrackpads by mutableStateOf(false)
     private var onScreenButtonsVisible by mutableStateOf(false)
     private var secondScreenMode by mutableStateOf(SessionState.secondScreenMode)
+    /**
+     * The second screen's keyboard-and-trackpad bar has the keyboard and Send buttons (the AYN Thor's
+     * bottom screen), so the desktop's own pair over the picture would only repeat them there.
+     */
+    private var bottomBarSends by mutableStateOf(false)
     private var secondScreenDisplays by mutableStateOf<List<SecondScreenDisplay>>(emptyList())
     private var selectedSecondScreenDisplay by mutableStateOf(SessionState.secondScreenDisplay)
     private var started = false
@@ -1437,7 +1442,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     onAndroidKeyboard = { pcKeyboardOpen = false; togglePrimaryKeyboard() },
                     onClose = { pcKeyboardOpen = false },
                 )
-                if (SessionState.mode == SessionService.MODE_DESKTOP && !drawerOpen && !pcKeyboardOpen && !loading.visible)
+                if (SessionState.mode == SessionService.MODE_DESKTOP && !drawerOpen && !pcKeyboardOpen && !loading.visible && !bottomBarSends)
                     com.droiddeck.launcher.ui.DesktopButtons(
                         onKeyboard = { keyboard?.toggle() },
                         onSend = ::sendDesktopSend,
@@ -5015,6 +5020,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun updateKeyboardRoute() {
+        bottomBarSends = secondScreenPresentation?.barSends == true
         AgentGuest.routeKeyboard(this, SecondScreenDisplays.routeKeyboard(
             SessionState.mode == SessionService.MODE_STEAM,
             SessionPrefs.androidTextFieldKeyboard(this),
