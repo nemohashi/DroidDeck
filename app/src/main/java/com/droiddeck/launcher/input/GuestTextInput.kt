@@ -20,9 +20,18 @@ import java.util.concurrent.CopyOnWriteArraySet
  * with the guest, and says whether a program has a text field under it; while one does, composed
  * and committed text is sent there as-is. One JSON object per line, both ways.
  */
-object GuestTextInput {
-    private const val TAG = "GuestTextInput"
-    private const val SOCKET = ".wayland-rt/droiddeck-ime.sock"
+object GuestTextInput : GuestImeSocket(".wayland-rt/droiddeck-ime.sock", "GuestTextInput")
+
+/**
+ * The same input method on the iPad desktop (the fork's Xvnc display, local/linux/vnc): a second
+ * instance of the engine registered with that display's ibus-daemon, on a socket of its own, for
+ * the iPad pad's keyboard ([com.droiddeck.launcher.ui.IpadPadActivity]).
+ */
+object IpadTextInput : GuestImeSocket(".wayland-rt/droiddeck-ime-ipad.sock", "IpadTextInput")
+
+/** One guest input method's socket: [GuestTextInput]'s protocol, at [socketName] under the app's files. */
+open class GuestImeSocket(private val socketName: String, private val logTag: String) {
+    private val TAG get() = logTag
 
     @Volatile var focused = false
         private set
@@ -38,7 +47,7 @@ object GuestTextInput {
 
     @Synchronized fun connect(context: Context) {
         if (socket != null || connecting) return
-        val path = File(context.filesDir, SOCKET)
+        val path = File(context.filesDir, socketName)
         if (!path.exists()) return
         connecting = true
         Thread({ serve(path) }, "guest-text-input").apply { isDaemon = true }.start()

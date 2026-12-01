@@ -123,6 +123,24 @@ class SecondScreenBarTest {
         } finally { panel.closeControls() }
     }
 
+    @Test fun desktopTrackpadBarOpensTheIpadPadBeforeTheSwap() {
+        SessionState.mode = SessionService.MODE_DESKTOP
+        var opened = 0
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, onSend = {}, onIpad = { opened++ }, onMenu = {}, onSwap = {})
+        try {
+            panel.show()
+            panel.showMode(SecondScreenMode.KEYBOARD_TRACKPAD)
+            val extras = panel.barModel(SecondScreenMode.KEYBOARD_TRACKPAD)!!.extras
+            assertEquals(listOf("bottom-keyboard", "bottom-send", "bottom-ipad", "bottom-swap"), extras.map { it.tag })
+            assertEquals(context.getString(R.string.ipad_pad_open), extras[2].description)
+            extras[2].onClick()
+            assertEquals(1, opened)
+            assertEquals(listOf("bottom-keyboard", "bottom-swap"), panel.barModel(SecondScreenMode.TERMINAL)!!.extras.map { it.tag })
+        } finally { panel.closeControls() }
+    }
+
     @Test fun onlyTheDesktopTrackpadBarStandsInForTheDesktopButtons() {
         SessionState.mode = SessionService.MODE_DESKTOP
         val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
