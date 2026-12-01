@@ -145,6 +145,30 @@ class SecondScreenBarTest {
         } finally { panel.closeControls() }
     }
 
+    @Test fun onlyTheDesktopTrackpadBarStandsInForTheDesktopButtons() {
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val display = activity.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val panel = SecondScreenPresentation(activity, display, {}, {}, {}, onSend = {}, onMenu = {},
+            menu = { androidx.compose.material3.Text("Menu") })
+        val noSend = SecondScreenPresentation(activity, display, {}, {}, {}, onMenu = {})
+        try {
+            assertFalse(panel.barSends)
+            panel.show()
+            panel.showMode(SecondScreenMode.KEYBOARD_TRACKPAD)
+            assertTrue(panel.barSends)
+            panel.showMenu(true)
+            assertFalse(panel.barSends)
+            panel.showMenu(false)
+            assertTrue(panel.barSends)
+            panel.showMode(SecondScreenMode.TERMINAL)
+            assertFalse(panel.barSends)
+            noSend.show()
+            noSend.showMode(SecondScreenMode.KEYBOARD_TRACKPAD)
+            assertFalse(noSend.barSends)
+        } finally { panel.closeControls(); noSend.closeControls() }
+    }
+
     @Test fun deckPanelHasTheBarWithSwapAndTabsAndProfileControlsKeepTheBar() {
         SessionState.mode = SessionService.MODE_STEAM
         SessionState.deckPad = true
