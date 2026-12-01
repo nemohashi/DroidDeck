@@ -5505,6 +5505,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun bottomKeyboardClosed() {
+        keyboard?.imeClosedElsewhere()
         com.droiddeck.launcher.ui.SessionTyping.returnFocus(this, taskId)
         val mode = typingReturnMode ?: return
         typingReturnMode = null
@@ -5805,7 +5806,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         // A tap on the picture while the soft keyboard is up only puts the keyboard away: what the
         // touch started is cancelled rather than clicked, so the field being typed in stays as it was.
         // Drags and two-finger gestures go through, to move the pointer or scroll with it open.
-        if (tap && keyboard?.shown == true) {
+        // A keyboard on another screen covers nothing here, so taps go through then too.
+        if (tap && keyboard?.shown == true && keyboard?.imeOnAnotherScreen != true) {
             keyboard?.hide()
             val cancel = MotionEvent.obtain(event)
             cancel.action = MotionEvent.ACTION_CANCEL

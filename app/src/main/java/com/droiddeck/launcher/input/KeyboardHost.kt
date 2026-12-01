@@ -85,10 +85,26 @@ class KeyboardHost(
         return true
     }
 
-    fun toggle() = if (shown && imeVisible()) hide() else show()
+    fun toggle() = if (shown && (imeVisible() || imeOnAnotherScreen)) hide() else show()
 
     private fun imeVisible() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
         rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != false
+
+    /**
+     * The AYN Thor (Settings.System ime_show_on_second=1) shows the keyboard on its second screen whichever
+     * window asks, so this window's insets never see it: whether it is up is [shown], and
+     * [imeClosedElsewhere] reports it closing.
+     */
+    val imeOnAnotherScreen: Boolean
+        get() = display?.displayId == android.view.Display.DEFAULT_DISPLAY && runCatching {
+            android.provider.Settings.System.getInt(context.contentResolver, "ime_show_on_second", 0) == 1
+        }.getOrDefault(false)
+
+    fun imeClosedElsewhere() {
+        if (!shown || imeShowing || !imeOnAnotherScreen) return
+        dismissed()
+        onImeChanged?.invoke(false)
+    }
 
     fun show() {
         shown = true
