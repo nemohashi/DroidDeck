@@ -1440,12 +1440,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (SessionState.mode == SessionService.MODE_DESKTOP && !drawerOpen && !pcKeyboardOpen && !loading.visible)
                     com.droiddeck.launcher.ui.DesktopButtons(
                         onKeyboard = { keyboard?.toggle() },
-                        onSend = {
-                            if (CompositorHost.isStarted) {
-                                sendGuestKey(29, true); sendGuestKey(28, true) // KEY_LEFTCTRL, KEY_ENTER
-                                sendGuestKey(28, false); sendGuestKey(29, false)
-                            }
-                        },
+                        onSend = ::sendDesktopSend,
                         onScroll = { units -> if (CompositorHost.isStarted) WaylandCompositor.sendScroll(units) },
                         onHold = ::desktopButtonHeld,
                         onBuzz = { ms ->
@@ -4598,6 +4593,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         mode, ::pickSecondScreenMode, onMenu = ::pickMenuMode,
     )
 
+    private fun sendDesktopSend() {
+        if (!CompositorHost.isStarted) return
+        sendGuestKey(29, true); sendGuestKey(28, true) // KEY_LEFTCTRL, KEY_ENTER
+        sendGuestKey(28, false); sendGuestKey(29, false)
+    }
+
     private fun secondScreenPresentation(target: Display) = SecondScreenPresentation(
         this, target,
         onSteamMenu = ::tapSteamButton,
@@ -4605,6 +4606,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         onClose = ::closeBottomPanel,
         pad = padBridge,
         onKeyboardClosed = ::bottomKeyboardClosed,
+        onSend = if (SessionState.mode == SessionService.MODE_DESKTOP) ::sendDesktopSend else null,
         onMenu = { drawerOpen = true },
         picker = ::bottomScreenPicker,
         onMenuTouched = {
