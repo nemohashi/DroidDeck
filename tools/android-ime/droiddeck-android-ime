@@ -29,8 +29,13 @@ from gi.repository import GLib, GObject, IBus
 ENGINE = 'droiddeck-android'
 BUS_NAME = 'org.freedesktop.IBus.DroidDeckAndroid'
 RUNTIME_DIR = os.environ.get('XDG_RUNTIME_DIR') or '/run/droiddeck'
-SOCKET = os.path.join(RUNTIME_DIR, 'droiddeck-ime.sock')
-LOG = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'droiddeck-android-ime.log')
+# A second desktop (the fork's iPad desktop, an Xvnc display with an ibus-daemon of its own) runs
+# another instance with DISPLAY set to it and its own socket name, e.g. droiddeck-ime-ipad.sock;
+# the log takes the same suffix.
+SOCKET_NAME = os.environ.get('DROIDDECK_IME_SOCKET_NAME') or 'droiddeck-ime.sock'
+SOCKET = os.path.join(RUNTIME_DIR, SOCKET_NAME)
+LOG = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
+                   'droiddeck-android-ime' + SOCKET_NAME[len('droiddeck-ime'):].replace('.sock', '') + '.log')
 PENDING_MS = 1500
 
 relay = None
