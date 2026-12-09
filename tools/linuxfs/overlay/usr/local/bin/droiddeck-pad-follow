@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+# Steam gives the controller to the game gamescope names in GAMESCOPE_FOCUSED_APP on the client's
+# root window, and a game on the dual-screen bottom desktop (droiddeck-game-env) has no gamescope
+# window, so it never gets it. While such a game runs, this hands the controller to the game on the
+# screen touched last: the bottom game from its start, the top game after a touch on the top screen.
+# gamescope writes the property only when its own focus changes; when it does, the bottom game gets it
+# back, except for Steam's own UI (769), so the Steam button's menu still takes the controller.
+# Steam also sets the top screen's touch handling (STEAM_TOUCH_CLICK_MODE) from that property; while
+# the bottom game has it, the top screen keeps the top game's mode (a game with touch disabled on the
+# bottom left the top game untouchable, and no touch could hand the controller back), and left clicks
+# when the top game's own mode is Disabled, so that a touch there still takes the controller back.
+#
+# droiddeck-pad-follow APP_ID WATCH_PID BOTTOM_DISPLAY BOTTOM_XAUTHORITY TOP_DISPLAY...
+# It ends, handing the controller back to the game gamescope shows, when WATCH_PID (the game's
+# droiddeck-game-env, then Proton) exits, or when Steam's reaper ends the game's processes (SIGINT or
+# SIGTERM). A newer one, for a newer bottom game, replaces it (SIGUSR1).
+import ctypes
+import ctypes.util
+import os
+import select
+import signal
+import sys
+import time
+
+STEAM_UI = 769
+TOUCH_LEFT_CLICK = 1
+TOUCH_DISABLED = 5
+PID_FILE = "/tmp/droiddeck-bottom-screen/pad-follow.pid"
+XI_RAW_BUTTON_PRESS = 15
+XI_RAW_TOUCH_BEGIN = 22
+
+
+def decide(event, app, current, shown):
+    """The GAMESCOPE_FOCUSED_APP value to write after an event, or None to leave it. event is
+    "bottom" (start, or a touch on the bottom screen), "top" (a touch on the top screen, or the end)
+    or "changed" (gamescope wrote the property) while the bottom screen has the controller."""
+    if event == "bottom":
+        return app if current != app else None
+    if event == "top":
+        if current != app:
+            return None
+        return shown if shown and shown != app else STEAM_UI
+    if event == "changed" and current not in (None, 0, app, STEAM_UI):
+        return app
+    return None
+
+
+def touch_mode(app, focused, mode, top_mode):
+    """The STEAM_TOUCH_CLICK_MODE value to write while the bottom game has the controller, or None:
+    the top game's own mode, or left clicks without a learnt one or with touch disabled in the top game."""
+    if focused != app:
+        return None
+    want = TOUCH_LEFT_CLICK if top_mode in (None, TOUCH_DISABLED) else top_mode
+    return want if mode != want else None
+
+
+class TopMode:
+    """The top game's own touch mode. Steam writes a game's mode a second or two after the focus moves
+    to it, and the menu's mode is still set when gamescope gives a game the focus back after Steam's
+    menu (it was learnt there once), so a mode counts after the focus has rested on a top game."""
+    REST = 3.0
+
+    def __init__(self, app, focused, now):
+        self.app, self.mode, self.focused, self.since = app, None, focused, now
+
+    def see(self, focused, mode, now):
+        if focused != self.focused:
+            self.focused, self.since = focused, now
+        elif focused not in (None, 0, self.app, STEAM_UI) and mode is not None and now - self.since >= self.REST:
+            self.mode = mode
+        return self.mode
+
+
+class XError(Exception):
+    pass
+
+
+class Stop(Exception):
+    pass
+
+
+def stop(*_):
+    raise Stop()
+
+
+class XIEventMask(ctypes.Structure):
+    _fields_ = [("deviceid", ctypes.c_int), ("mask_len", ctypes.c_int), ("mask", ctypes.POINTER(ctypes.c_ubyte))]
+
+
+class XIDeviceInfo(ctypes.Structure):
+    _fields_ = [("deviceid", ctypes.c_int), ("name", ctypes.c_char_p), ("use", ctypes.c_int),
+                ("attachment", ctypes.c_int), ("enabled", ctypes.c_int), ("num_classes", ctypes.c_int),
+                ("classes", ctypes.c_void_p)]
+
+
+def load_x():
+    x = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+    xi = ctypes.CDLL(ctypes.util.find_library("Xi") or "libXi.so.6")
+    vp, ul, i = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int
+    x.XOpenDisplay.restype = vp
+    x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x.XDefaultRootWindow.restype = ul
+    x.XDefaultRootWindow.argtypes = [vp]
+    x.XConnectionNumber.argtypes = [vp]
+    x.XInternAtom.restype = ul
+    x.XInternAtom.argtypes = [vp, ctypes.c_char_p, i]
+    x.XQueryExtension.argtypes = [vp, ctypes.c_char_p, ctypes.POINTER(i), ctypes.POINTER(i), ctypes.POINTER(i)]
+    x.XSelectInput.argtypes = [vp, ul, ctypes.c_long]
+    x.XPending.argtypes = [vp]
+    x.XNextEvent.argtypes = [vp, vp]
+    x.XGetEventData.argtypes = [vp, vp]
+    x.XFreeEventData.argtypes = [vp, vp]
+    x.XFlush.argtypes = [vp]
+    x.XFree.argtypes = [vp]
+    x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, i, ul, ctypes.POINTER(ul),
+                                     ctypes.POINTER(i), ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp)]
+    x.XChangeProperty.argtypes = [vp, ul, ul, ul, i, i, vp, i]
+    xi.XIQueryVersion.argtypes = [vp, ctypes.POINTER(i), ctypes.POINTER(i)]
+    xi.XISelectEvents.argtypes = [vp, ul, ctypes.POINTER(XIEventMask), i]
+    xi.XIQueryDevice.restype = ctypes.POINTER(XIDeviceInfo)
+    xi.XIQueryDevice.argtypes = [vp, i, ctypes.POINTER(i)]
+    xi.XIFreeDeviceInfo.argtypes = [ctypes.POINTER(XIDeviceInfo)]
+    return x, xi
+
+
+class Screen:
+    """One X server: its root, its XInput opcode, and the XTEST devices whose presses are not touches."""
+
+    def __init__(self, x, xi, name, xauth, side):
+        self.x, self.name, self.side = x, name, side
+        if xauth is not None:
+            os.environ["XAUTHORITY"] = xauth
+        self.dpy = x.XOpenDisplay(name.encode())
+        if not self.dpy:
+            raise XError("cannot open %s" % name)
+        self.root = x.XDefaultRootWindow(self.dpy)
+        self.fd = x.XConnectionNumber(self.dpy)
+        opcode, first_event, first_error = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        self.opcode = None
+        major, minor = ctypes.c_int(2), ctypes.c_int(2)
+        if x.XQueryExtension(self.dpy, b"XInputExtension", ctypes.byref(opcode), ctypes.byref(first_event),
+                             ctypes.byref(first_error)) and xi.XIQueryVersion(self.dpy, ctypes.byref(major), ctypes.byref(minor)) == 0:
+            self.opcode = opcode.value
+            bits = (ctypes.c_ubyte * 4)()
+            for event in (XI_RAW_BUTTON_PRESS, XI_RAW_TOUCH_BEGIN):
+                bits[event >> 3] |= 1 << (event & 7)
+            mask = XIEventMask(1, len(bits), bits)   # XIAllMasterDevices
+            xi.XISelectEvents(self.dpy, self.root, ctypes.byref(mask), 1)
+        self.xtest = set()
+        count = ctypes.c_int()
+        devices = xi.XIQueryDevice(self.dpy, 0, ctypes.byref(count))   # XIAllDevices
+        if devices:
+            for index in range(count.value):
+                if b"XTEST" in (devices[index].name or b""):
+                    self.xtest.add(devices[index].deviceid)
+            xi.XIFreeDeviceInfo(devices)
+        x.XFlush(self.dpy)
+
+    def atom(self, name):
+        return self.x.XInternAtom(self.dpy, name.encode(), 0)
+
+    def cardinal(self, atom):
+        kind, fmt, count, after, data = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+        if self.x.XGetWindowProperty(self.dpy, self.root, atom, 0, 1, 0, 0, ctypes.byref(kind), ctypes.byref(fmt),
+                                     ctypes.byref(count), ctypes.byref(after), ctypes.byref(data)) != 0:
+            return None
+        try:
+            if fmt.value != 32 or count.value < 1 or not data.value:
+                return None
+            return ctypes.cast(data, ctypes.POINTER(ctypes.c_long))[0]
+        finally:
+            if data.value:
+                self.x.XFree(data)
+
+    def set_cardinal(self, atom, value):
+        data = (ctypes.c_long * 1)(value)
+        self.x.XChangeProperty(self.dpy, self.root, atom, 6, 32, 0, data, 1)   # XA_CARDINAL, PropModeReplace
+        self.x.XFlush(self.dpy)
+
+    def events(self):
+        """("press", None) for a touch or click that is not XTEST, ("property", atom) for a root property."""
+        buf = (ctypes.c_long * 24)()
+        while self.x.XPending(self.dpy):
+            self.x.XNextEvent(self.dpy, buf)
+            kind = ctypes.c_int.from_buffer(buf, 0).value
+            if kind == 28:   # PropertyNotify
+                yield "property", ctypes.c_ulong.from_address(ctypes.addressof(buf) + 40).value
+            elif kind == 35 and self.opcode is not None and ctypes.c_int.from_address(ctypes.addressof(buf) + 32).value == self.opcode:
+                if not self.x.XGetEventData(self.dpy, buf):
+                    continue
+                try:
+                    data = ctypes.c_void_p.from_address(ctypes.addressof(buf) + 48).value
+                    evtype = ctypes.c_int.from_address(ctypes.addressof(buf) + 36).value
+                    source = ctypes.c_int.from_address(data + 52).value if data else 0
+                finally:
+                    self.x.XFreeEventData(self.dpy, buf)
+                if evtype in (XI_RAW_BUTTON_PRESS, XI_RAW_TOUCH_BEGIN) and source not in self.xtest:
+                    yield "press", None
+
+
+def take_over(pid_file):
+    os.makedirs(os.path.dirname(pid_file), exist_ok=True)
+    try:
+        old = int(open(pid_file).read().strip() or 0)
+        if old and old != os.getpid() and b"droiddeck-pad-follow" in open("/proc/%d/cmdline" % old, "rb").read():
+            os.kill(old, signal.SIGUSR1)
+    except (OSError, ValueError):
+        pass
+    with open(pid_file, "w") as out:
+        out.write(str(os.getpid()))
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def main(argv):
+    if len(argv) < 6:
+        print("usage: droiddeck-pad-follow APP_ID WATCH_PID BOTTOM_DISPLAY BOTTOM_XAUTHORITY TOP_DISPLAY...", file=sys.stderr)
+        return 2
+    app, watch, bottom_name, bottom_xauth = int(argv[1]), int(argv[2]), argv[3], argv[4]
+    tops = [name for index, name in enumerate(argv[5:]) if name != bottom_name and name not in argv[5:5 + index]]
+    signal.signal(signal.SIGUSR1, lambda *_: os._exit(0))
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    take_over(PID_FILE)
+    x, xi = load_x()
+    handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda dpy, error: 0)
+    x.XSetErrorHandler(handler)
+    top_xauth = os.environ.get("XAUTHORITY")
+    screens = []
+    for name in tops:
+        try:
+            screens.append(Screen(x, xi, name, top_xauth, "top"))
+        except XError:
+            pass
+    client = next((s for s in screens if s.cardinal(s.atom("GAMESCOPE_FOCUSED_APP")) is not None), None)
+    if client is None:
+        print("droiddeck-pad-follow: no gamescope focus on %s; the controller stays with the top screen" % " ".join(tops), file=sys.stderr)
+        return 1
+    try:
+        screens.append(Screen(x, xi, bottom_name, bottom_xauth, "bottom"))
+    except XError as error:
+        print("droiddeck-pad-follow: %s" % error, file=sys.stderr)
+        return 1
+    focused, shown = client.atom("GAMESCOPE_FOCUSED_APP"), client.atom("GAMESCOPE_FOCUSED_APP_GFX")
+    touch = client.atom("STEAM_TOUCH_CLICK_MODE")
+    x.XSelectInput(client.dpy, client.root, 1 << 22)   # PropertyChangeMask
+    x.XFlush(client.dpy)
+
+    side, top = None, TopMode(app, client.cardinal(focused), time.monotonic())
+
+    def learn():
+        return top.see(client.cardinal(focused), client.cardinal(touch), time.monotonic())
+
+    def keep_touch():
+        value = touch_mode(app, client.cardinal(focused), client.cardinal(touch), top.mode)
+        if value is not None:
+            client.set_cardinal(touch, value)
+
+    def apply(event):
+        nonlocal side
+        keep_touch()
+        value = decide(event, app, client.cardinal(focused), client.cardinal(shown))
+        if event in ("bottom", "top") and event != side:
+            side = event
+            print("droiddeck-pad-follow: the controller goes to the %s screen (%s)"
+                  % (side, app if side == "bottom" else value or client.cardinal(focused)), file=sys.stderr)
+        if value is not None:
+            client.set_cardinal(focused, value)
+            keep_touch()
+
+    by_fd = {screen.fd: screen for screen in screens}
+
+    def settle(longest=10.0):
+        # The bottom game is started from Steam's menu: learn the top game's mode before taking over.
+        start = time.monotonic()
+        while time.monotonic() - start < longest and learn() is None:
+            for screen in screens:
+                for _ in screen.events():
+                    pass
+            select.select(list(by_fd), [], [], 0.5)
+
+    try:
+        settle()
+        apply("bottom")
+        while alive(watch):
+            for screen in screens:
+                for kind, atom in screen.events():
+                    if kind == "press":
+                        apply(screen.side)
+                    elif kind == "property" and screen is client and atom == focused and side == "bottom":
+                        apply("changed")
+                    elif kind == "property" and screen is client and atom == touch:
+                        keep_touch()
+            learn()
+            select.select(list(by_fd), [], [], 2.0)
+    except Stop:
+        pass
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    apply("top")
+    try:
+        if open(PID_FILE).read().strip() == str(os.getpid()):
+            os.unlink(PID_FILE)
+    except OSError:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
