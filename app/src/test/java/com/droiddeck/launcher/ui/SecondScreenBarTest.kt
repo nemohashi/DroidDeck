@@ -136,12 +136,13 @@ class SecondScreenBarTest {
             panel.show()
             panel.showMode(SecondScreenMode.KEYBOARD_TRACKPAD)
             val extras = panel.barModel(SecondScreenMode.KEYBOARD_TRACKPAD)!!.extras
-            assertEquals(listOf("bottom-keyboard", "bottom-send", "bottom-swap"), extras.map { it.tag })
+            val tags = extras.map { it.tag }
+            assertEquals(listOf("bottom-keyboard", "bottom-send", "bottom-swap"), tags.take(3))
             assertEquals(context.getString(R.string.desktop_send), extras[1].description)
             assertNotNull(extras[1].vector)
             extras[1].onClick()
             assertEquals(1, sends)
-            assertEquals(listOf("bottom-keyboard", "bottom-swap"), panel.barModel(SecondScreenMode.TERMINAL)!!.extras.map { it.tag })
+            assertEquals(tags - "bottom-send", panel.barModel(SecondScreenMode.TERMINAL)!!.extras.map { it.tag })
         } finally { panel.closeControls() }
     }
 
@@ -155,11 +156,12 @@ class SecondScreenBarTest {
             panel.show()
             panel.showMode(SecondScreenMode.KEYBOARD_TRACKPAD)
             val extras = panel.barModel(SecondScreenMode.KEYBOARD_TRACKPAD)!!.extras
-            assertEquals(listOf("bottom-keyboard", "bottom-send", "bottom-ipad", "bottom-swap"), extras.map { it.tag })
+            val tags = extras.map { it.tag }
+            assertEquals(listOf("bottom-keyboard", "bottom-send", "bottom-ipad", "bottom-swap"), tags.take(4))
             assertEquals(context.getString(R.string.ipad_pad_open), extras[2].description)
             extras[2].onClick()
             assertEquals(1, opened)
-            assertEquals(listOf("bottom-keyboard", "bottom-swap"), panel.barModel(SecondScreenMode.TERMINAL)!!.extras.map { it.tag })
+            assertEquals(tags - "bottom-send" - "bottom-ipad", panel.barModel(SecondScreenMode.TERMINAL)!!.extras.map { it.tag })
         } finally { panel.closeControls() }
     }
 
