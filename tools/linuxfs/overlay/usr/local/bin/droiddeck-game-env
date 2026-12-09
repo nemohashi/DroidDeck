@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -1727,6 +1728,176 @@ def exec_proton(command, env):
     os.execvpe(command[0], command, env)
 
 
+# A dual-screen handheld's bottom KDE desktop as a second game screen. Steam lets an account play in
+# one session only, so both games come from the top screen's Steam client: a game that starts while
+# another game holds the top screen opens on the bottom desktop's Xwayland instead. In a game's Steam
+# launch options, DD_SCREEN=top or DD_SCREEN=bottom picks the screen every time, and DD_BOTTOM_FPS=N
+# caps the game's frame rate while it is on the bottom screen (BOTTOM_FPS without it: the bottom
+# screen is for games that idle along beside the top one).
+# The bottom desktop's runtime directory as this guest sees it: the app's files, beside the top's
+# .wayland-rt (BottomDesktop.runtimeDir).
+BOTTOM_RUNTIME_DIRS = ("/data/user/0/com.droiddeck.launcher/files/.wayland-rt-bottom",
+                       "/data/data/com.droiddeck.launcher/files/.wayland-rt-bottom")
+# One file per game sent to the bottom screen, so a game left there does not count as holding the top.
+BOTTOM_STATE_DIR = "/tmp/droiddeck-bottom-screen"
+BOTTOM_FPS = "30"
+
+
+def proc_args(proc):
+    with os.scandir(proc) as entries:
+        pids = [entry.path for entry in entries if entry.name.isdigit()]
+    for pid in pids:
+        try:
+            args = Path(pid, "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+            name = Path(pid, "comm").read_bytes().strip()
+        except OSError:
+            continue
+        yield name, args
+
+
+def bottom_desktop(proc="/proc", runtime_dirs=BOTTOM_RUNTIME_DIRS):
+    """The bottom desktop's X display and its xauth file, from its KWin's command line
+    (`--xwayland-display :2 --xwayland-xauthority /run/droiddeck/xauth_XXXX`; the file is renamed for
+    every desktop), or None when no bottom desktop runs."""
+    for name, args in proc_args(proc):
+        if name != b"kwin_wayland":
+            continue
+        options = {}
+        for index, arg in enumerate(args):
+            for key in (b"--xwayland-display", b"--xwayland-xauthority"):
+                if arg == key and index + 1 < len(args):
+                    options[key] = args[index + 1]
+                elif arg.startswith(key + b"="):
+                    options[key] = arg[len(key) + 1:]
+        display = options.get(b"--xwayland-display", b"").decode("utf-8", "replace")
+        xauth = os.path.basename(options.get(b"--xwayland-xauthority", b"").decode("utf-8", "replace"))
+        if not re.fullmatch(r":[0-9]+", display) or not xauth:
+            continue
+        for directory in runtime_dirs:
+            path = os.path.join(directory, xauth)
+            if os.path.isfile(path):
+                return display, path
+    return None
+
+
+def running_games(proc="/proc"):
+    """The app ids Steam's reaper runs now (`reaper SteamLaunch AppId=N -- ...`)."""
+    found = set()
+    for _, args in proc_args(proc):
+        if b"SteamLaunch" not in args:
+            continue
+        for arg in args[args.index(b"SteamLaunch") + 1:]:
+            if arg == b"--":
+                break
+            if arg.startswith(b"AppId="):
+                number = app_number(arg[6:].decode("ascii", "replace"))
+                if number:
+                    found.add(number)
+    return found
+
+
+def bottom_screen(env, app_id, proc="/proc", runtime_dirs=BOTTOM_RUNTIME_DIRS, state_dir=BOTTOM_STATE_DIR,
+                  front=None, pad=None):
+    """The environment that opens this game on the bottom screen's desktop, when another game holds
+    the top screen (or DD_SCREEN=bottom) and a bottom desktop runs; else the environment unchanged.
+    Returns (env, note)."""
+    choice = env.get("DD_SCREEN", "").strip().lower()
+    if not app_id or choice == "top" or env.get("DD_DESKTOP") == "1":
+        return env, None
+    try:
+        desktop = bottom_desktop(proc, runtime_dirs)
+        own = {app_id, app_number(env.get("SteamAppId", ""))}
+        others = running_games(proc) - own
+    except OSError as error:
+        return env, "bottom screen check skipped (%s)" % error
+    marker = os.path.join(state_dir, app_id)
+    on_top = sorted(other for other in others if not os.path.exists(os.path.join(state_dir, other)))
+    if desktop is not None and env.get("DISPLAY") == desktop[0]:
+        # Sent there before this script (a launch option wrapper): only remember it.
+        result, note = env, "the game opens on the bottom screen's desktop (DISPLAY=%s, set by the launch options" % desktop[0]
+    elif choice != "bottom" and not on_top:
+        with contextlib.suppress(OSError):
+            os.unlink(marker)
+        return env, None
+    elif desktop is None:
+        return env, "another game holds the top screen and no bottom desktop runs; this game opens on the top screen too"
+    else:
+        display, xauth = desktop
+        result = dict(env, DISPLAY=display, XAUTHORITY=xauth, ENABLE_GAMESCOPE_WSI="0")
+        wsi = [value for value in env.get("MESA_VK_WSI_DEBUG", "").split(",") if value]
+        if "sw" not in wsi:
+            result["MESA_VK_WSI_DEBUG"] = ",".join(wsi + ["sw"])
+        note = "the game opens on the bottom screen's desktop (DISPLAY=%s" % display
+        # On KWin's Xwayland through the software WSI path, the present_wait DXVK does in FIFO mode
+        # returns about once a second (Unity 6 games ran at 1 fps on the AYN Thor, 2026-12-10), so
+        # vsync is off there and the frame cap stands in for it.
+        own = env.get("DXVK_CONFIG", "").strip().rstrip(";").strip()
+        if not re.search(r"(?:^|;)\s*dxgi\.syncInterval\s*=", own):
+            result["DXVK_CONFIG"] = own + "; dxgi.syncInterval = 0" if own else "dxgi.syncInterval = 0"
+            note += ", vsync off"
+        fps = env.get("DD_BOTTOM_FPS", "").strip()
+        if not re.fullmatch(r"[1-9][0-9]{0,3}", fps):
+            fps = BOTTOM_FPS
+        result["DXVK_FRAME_RATE"] = result["VKD3D_FRAME_RATE"] = fps
+        note += ", %s fps" % fps
+    with contextlib.suppress(OSError):
+        os.makedirs(state_dir, exist_ok=True)
+        Path(marker).write_text(str(os.getpid()))
+    with contextlib.suppress(OSError):
+        (pad or follow_pad)(env, app_id, *desktop)
+    if on_top:
+        with contextlib.suppress(OSError):
+            (front or keep_top_game_in_front)(env, app_id, on_top[0])
+            note += "; the top screen stays with %s" % on_top[0]
+    return result, note + ")"
+
+
+def follow_pad(env, app_id, display, xauth):
+    """Starts droiddeck-pad-follow, which gives Steam's controller to the game on the screen touched
+    last while this game runs. It watches the top displays: the client's and the games' (STEAM_GAME_DISPLAY_N)."""
+    helper = Path(__file__).with_name("droiddeck-pad-follow")
+    if not helper.is_file() or not app_number(app_id):
+        return
+    tops = [env.get("DISPLAY", "")] + [env[key] for key in sorted(env) if re.fullmatch(r"STEAM_GAME_DISPLAY_[0-9]+", key)] + [":0"]
+    tops = [name for index, name in enumerate(tops) if re.fullmatch(r":[0-9]+", name) and name != display and name not in tops[:index]]
+    subprocess.Popen([sys.executable, str(helper), app_id, str(os.getpid()), display, xauth] + tops, env=env,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+
+
+# Steam makes the newest game its main one, and the top screen then waits for that game's window,
+# which opens on the bottom desktop instead (a spinner over the top game). For 90 seconds, whenever
+# the bottom game is Steam's main one, the top game becomes it again (what Steam's own menu does when
+# the top game is picked there).
+KEEP_TOP_SECONDS = 90
+KEEP_TOP_JS = ("(() => { const s = SteamUIStore; const main = String(s.MainRunningAppID);"
+               " if (main !== '%s') return main; s.SetRunningApp(%d); s.NavigateToRunningApp(); return 'moved'; })()")
+KEEP_TOP_HELPER = r"""
+import runpy, sys, time
+from pathlib import Path
+agent_py, base, js, seconds, top = sys.argv[1:6]
+agent = runpy.run_path(agent_py)
+end = time.monotonic() + float(seconds)
+while time.monotonic() < end:
+    time.sleep(3)
+    try:
+        value = agent["cdp_eval"](Path(base) / "agent", js, timeout=3).get("value")
+    except Exception:
+        continue
+    if value == "moved":
+        print("droiddeck-game-env: Steam's main game back to %s (the top screen)" % top, file=sys.stderr, flush=True)
+"""
+
+
+def keep_top_game_in_front(env, bottom_id, top_id):
+    base = env.get("DD_LAUNCH_DIR")
+    if not base or not top_id.isdigit():
+        return
+    agent = str(Path(__file__).with_name("droiddeck-agent"))
+    subprocess.Popen([sys.executable, "-c", KEEP_TOP_HELPER, agent, base, KEEP_TOP_JS % (bottom_id, int(top_id)),
+                      str(KEEP_TOP_SECONDS), top_id],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+
+
 def main():
     command = sys.argv[1:]
     if not command:
@@ -1738,6 +1909,10 @@ def main():
     app_id = game_id(env)
     components = ""
     waiting = bool(app_id and len(command) > 1 and command[1] == "waitforexitandrun")
+    if waiting:
+        env, note = bottom_screen(env, app_id)
+        if note:
+            print("droiddeck-game-env: " + note, file=sys.stderr)
     config = {}
     launch_config = None
     launch_config_valid = True
