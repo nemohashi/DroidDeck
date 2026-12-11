@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.ComposeView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.input.BottomTextInput
 import com.droiddeck.launcher.input.GuestKeys
 import com.droiddeck.launcher.input.InputSpace
 import com.droiddeck.launcher.input.KeyboardHost
@@ -49,8 +51,10 @@ class BottomDesktopPanel(
     private val keyboardHost = KeyboardHost(
         context,
         sendKeyEvent = { event -> sendKey(event) },
-        sendText = BottomDesktop::sendText,
+        sendText = ::typeText,
+        guestIme = BottomTextInput,
     )
+    private val keyMap = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
     private var directTouch = SessionPrefs.bottomDesktopDirectTouch(context)
     private val touchMode = mutableStateOf(directTouch)
     private val trackpad = TouchpadGestures(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), TrackpadInput()).apply {
@@ -161,6 +165,12 @@ class BottomDesktopPanel(
             return true
         }
         return false
+    }
+
+    // The desktop's KWin takes no text from this compositor's text input: text that keys can carry goes as keys.
+    private fun typeText(text: String) {
+        val events = if (text.all { it in ' '..'~' }) keyMap.getEvents(text.toCharArray()) else null
+        if (events == null) BottomDesktop.sendText(text) else events.forEach(::sendKey)
     }
 
     private fun startAgain() {

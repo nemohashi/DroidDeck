@@ -90,5 +90,17 @@ class BottomDesktopInputTest {
         assertEquals(1, sent.count { it.what == key && it.arg1 == 15 && it.arg2 == 0 })
     }
 
+    @Test
+    fun desktopPanelTypesTextThatKeysCanCarryAsKeys() {
+        val panel = com.droiddeck.launcher.ui.BottomDesktopPanel(RuntimeEnvironment.getApplication(), null, null, null)
+        val host = ReflectionHelpers.getField<KeyboardHost>(panel, "keyboardHost")
+        ReflectionHelpers.setField(host, "shown", true)
+        val connection = host.onCreateInputConnection(EditorInfo())!!
+        connection.commitText("ls", 1)
+        connection.commitText("中文", 1)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(press(38) + press(31) + listOf(Sent(text, 0, 0, "中文")), sent.filter { it.what == key || it.what == text })
+    }
+
     private fun press(evdev: Int) = listOf(Sent(key, evdev, 1, null), Sent(key, evdev, 0, null))
 }

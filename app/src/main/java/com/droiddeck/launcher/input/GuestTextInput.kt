@@ -29,6 +29,12 @@ object GuestTextInput : GuestImeSocket(".wayland-rt/droiddeck-ime.sock", "GuestT
  */
 object IpadTextInput : GuestImeSocket(".wayland-rt/droiddeck-ime-ipad.sock", "IpadTextInput")
 
+/**
+ * The same input method on the bottom screen's desktop of a Steam session
+ * ([com.droiddeck.launcher.session.BottomDesktop]), whose KDE starts the engine in its own runtime dir.
+ */
+object BottomTextInput : GuestImeSocket(".wayland-rt-bottom/droiddeck-ime.sock", "BottomTextInput")
+
 /** One guest input method's socket: [GuestTextInput]'s protocol, at [socketName] under the app's files. */
 open class GuestImeSocket(private val socketName: String, private val logTag: String) {
     private val TAG get() = logTag

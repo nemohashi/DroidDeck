@@ -17,6 +17,7 @@ class KeyboardHost(
     context: Context,
     private val sendKeyEvent: (KeyEvent) -> Boolean,
     private val sendText: (String) -> Unit,
+    private val guestIme: GuestImeSocket = GuestTextInput,
 ) : View(context) {
     constructor(activity: Activity) :
         this(activity, { activity.dispatchKeyEvent(it) }, { WaylandCompositor.textInputCommit(it) })
@@ -43,12 +44,12 @@ class KeyboardHost(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        GuestTextInput.addListener(guestFocusChanged)
-        GuestTextInput.connect(context)
+        guestIme.addListener(guestFocusChanged)
+        guestIme.connect(context)
     }
 
     override fun onDetachedFromWindow() {
-        GuestTextInput.removeListener(guestFocusChanged)
+        guestIme.removeListener(guestFocusChanged)
         super.onDetachedFromWindow()
     }
 
@@ -108,8 +109,8 @@ class KeyboardHost(
 
     fun show() {
         shown = true
-        GuestTextInput.connect(context)
-        GuestTextInput.keyboardShown(true)
+        guestIme.connect(context)
+        guestIme.keyboardShown(true)
         isFocusable = true
         isFocusableInTouchMode = true
         requestFocus()
@@ -124,7 +125,7 @@ class KeyboardHost(
 
     private fun dismissed() {
         shown = false
-        GuestTextInput.keyboardShown(false)
+        guestIme.keyboardShown(false)
         isFocusable = false
         isFocusableInTouchMode = false
         clearFocus()
@@ -163,22 +164,22 @@ class KeyboardHost(
         private var composingCursor = 0
 
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-            val guest = GuestTextInput.focused
-            if (guest && composingText.isNotEmpty() && text.isNullOrEmpty()) GuestTextInput.preedit("", 0)
+            val guest = guestIme.focused
+            if (guest && composingText.isNotEmpty() && text.isNullOrEmpty()) guestIme.preedit("", 0)
             composingText = ""
             composingCursor = 0
-            if (guest && !text.isNullOrEmpty() && GuestTextInput.commit(text)) return true
+            if (guest && !text.isNullOrEmpty() && guestIme.commit(text)) return true
             type(text)
             return true
         }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
             composingText = text?.toString().orEmpty()
-            if (GuestTextInput.focused) {
+            if (guestIme.focused) {
                 // The guest's input method shows the composition in the field itself.
                 composingCursor = composingText.length
                 val cursor = if (newCursorPosition > 0) composingText.codePointCount(0, composingText.length) else 0
-                GuestTextInput.preedit(composingText, cursor)
+                guestIme.preedit(composingText, cursor)
                 return true
             }
             val rawCursor = if (newCursorPosition > 0) {
@@ -194,8 +195,8 @@ class KeyboardHost(
             val text = composingText
             composingText = ""
             composingCursor = 0
-            if (GuestTextInput.focused) {
-                if (text.isNotEmpty()) GuestTextInput.commit(text)
+            if (guestIme.focused) {
+                if (text.isNotEmpty()) guestIme.commit(text)
                 return true
             }
             type(text)
@@ -206,7 +207,7 @@ class KeyboardHost(
             if (composingText.isNotEmpty()) {
                 composingText = ""
                 composingCursor = 0
-                GuestTextInput.preedit("", 0)
+                guestIme.preedit("", 0)
             }
             repeat(beforeLength.coerceAtLeast(0)) { press(KeyEvent.KEYCODE_DEL) }
             repeat(afterLength.coerceAtLeast(0)) { press(KeyEvent.KEYCODE_FORWARD_DEL) }
@@ -214,7 +215,7 @@ class KeyboardHost(
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            if (GuestTextInput.focused) return guestDelete(beforeLength, afterLength)
+            if (guestIme.focused) return guestDelete(beforeLength, afterLength)
             val before = beforeLength.coerceAtLeast(0)
             val after = afterLength.coerceAtLeast(0)
             if (before == 0 && after == 0) return true
@@ -232,7 +233,7 @@ class KeyboardHost(
         }
 
         override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
-            if (GuestTextInput.focused) return guestDelete(beforeLength, afterLength)
+            if (guestIme.focused) return guestDelete(beforeLength, afterLength)
             val before = beforeLength.coerceAtLeast(0)
             val after = afterLength.coerceAtLeast(0)
             if (before == 0 && after == 0) return true
@@ -313,7 +314,7 @@ class KeyboardHost(
 
         override fun performEditorAction(actionCode: Int): Boolean {
             finishComposingText()
-            if (GuestTextInput.focused) press(KeyEvent.KEYCODE_ENTER) else sendText(ENTER.toString())
+            if (guestIme.focused) press(KeyEvent.KEYCODE_ENTER) else sendText(ENTER.toString())
             return true
         }
 
@@ -333,7 +334,7 @@ class KeyboardHost(
     private fun KeyEvent.isModified(): Boolean =
         isCtrlPressed || isShiftPressed || isAltPressed || isMetaPressed
 
-    private fun softRoute(event: KeyEvent): Boolean = !event.isModified() && !GuestTextInput.focused
+    private fun softRoute(event: KeyEvent): Boolean = !event.isModified() && !guestIme.focused
 
     private companion object {
         // Control characters represent editing keys on the guest text channel.
