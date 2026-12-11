@@ -262,6 +262,23 @@ class PadFollowTest(unittest.TestCase):
         top.see(self.TOP, 1, 31.0)                         # a top touch; Steam then writes the game's mode
         self.assertEqual(6, top.see(self.TOP, 6, 34.5))
 
+    def test_the_game_runs_while_steams_reaper_for_it_does(self):
+        # 0.8.0 hands Proton to a process of its own, so the watched pid ends at once; the reaper stays.
+        with tempfile.TemporaryDirectory() as proc:
+            def process(pid, *args):
+                os.makedirs(os.path.join(proc, str(pid)))
+                with open(os.path.join(proc, str(pid), "cmdline"), "wb") as f:
+                    f.write(b"\0".join(a.encode() for a in args) + b"\0")
+            process(10, "/x/steamrtarm64/reaper", "SteamLaunch", "AppId=3483740", "--", "/x/proton", "waitforexitandrun")
+            process(11, "python3", "/x/proton", "waitforexitandrun", "AppId=1794680")
+            os.makedirs(os.path.join(proc, "self"))
+            self.assertTrue(PAD["reaper_runs"](3483740, proc))
+            self.assertFalse(PAD["reaper_runs"](1794680, proc))   # only after the reaper's "--"
+            process(12, "/x/steamrtarm64/reaper", "SteamLaunch", "AppId=1794680", "--", "/x/proton")
+            self.assertTrue(PAD["reaper_runs"](1794680, proc))
+        source = (BIN / "droiddeck-pad-follow").read_text()
+        self.assertIn("while alive(watch) or reaper_runs(app):", source)
+
     def test_the_reapers_signal_hands_the_controller_back(self):
         # Steam's reaper ends what a game left running with SIGINT; a newer helper uses SIGUSR1.
         source = (BIN / "droiddeck-pad-follow").read_text()

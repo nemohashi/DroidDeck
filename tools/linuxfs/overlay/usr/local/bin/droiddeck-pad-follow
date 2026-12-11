@@ -11,9 +11,10 @@
 # when the top game's own mode is Disabled, so that a touch there still takes the controller back.
 #
 # droiddeck-pad-follow APP_ID WATCH_PID BOTTOM_DISPLAY BOTTOM_XAUTHORITY TOP_DISPLAY...
-# It ends, handing the controller back to the game gamescope shows, when WATCH_PID (the game's
-# droiddeck-game-env, then Proton) exits, or when Steam's reaper ends the game's processes (SIGINT or
-# SIGTERM). A newer one, for a newer bottom game, replaces it (SIGUSR1).
+# It ends, handing the controller back to the game gamescope shows, once WATCH_PID (the game's
+# droiddeck-game-env, then Proton) and Steam's reaper for the game are both gone, or when the reaper
+# ends the game's processes (SIGINT or SIGTERM). The session hands Proton to a process of its own
+# (DD_HANDOFF), so the pid alone ends at once. A newer one, for a newer bottom game, replaces it (SIGUSR1).
 import ctypes
 import ctypes.util
 import os
@@ -220,6 +221,27 @@ def alive(pid):
         return True
 
 
+def reaper_runs(app, proc="/proc"):
+    """Whether Steam's reaper still runs this game (`reaper SteamLaunch AppId=N -- ...`)."""
+    want = b"AppId=%d" % app
+    for entry in os.listdir(proc):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, entry, "cmdline"), "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        if b"SteamLaunch" not in args:
+            continue
+        rest = args[args.index(b"SteamLaunch") + 1:]
+        if b"--" in rest:
+            rest = rest[:rest.index(b"--")]
+        if want in rest:
+            return True
+    return False
+
+
 def main(argv):
     if len(argv) < 6:
         print("usage: droiddeck-pad-follow APP_ID WATCH_PID BOTTOM_DISPLAY BOTTOM_XAUTHORITY TOP_DISPLAY...", file=sys.stderr)
@@ -290,7 +312,7 @@ def main(argv):
     try:
         settle()
         apply("bottom")
-        while alive(watch):
+        while alive(watch) or reaper_runs(app):
             for screen in screens:
                 for kind, atom in screen.events():
                     if kind == "press":
