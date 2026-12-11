@@ -83,14 +83,14 @@ class SecondScreenBarTest {
         return (0 until root.childCount).map { root.getChildAt(it) }
     }
 
-    @Test fun standaloneStatsPanelStaysAtTheChosenBrightnessWhenIdle() {
+    @Test fun dashboardStaysAtTheChosenBrightnessWhenIdle() {
         SessionState.mode = SessionService.MODE_STEAM
         val panel = presentation(panel = { { } })
         val originalBrightness = SessionPrefs.bottomBrightness(context)
         try {
             SessionPrefs.setBottomBrightness(context, 60)
             panel.show()
-            panel.showMode(SecondScreenMode.IN_GAME_STATS)
+            panel.showMode(SecondScreenMode.DASHBOARD)
 
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61))
 
